@@ -1,4 +1,4 @@
- "use client";
+"use client";
 import { useEffect, useMemo, useState } from "react";
 import { Search, Play, Radio, CalendarDays, Clapperboard, LogIn, LogOut, RefreshCw, Sparkles, Ticket, ChevronRight, Menu, X } from "lucide-react";
 import VideoPlayer from "@/components/VideoPlayer";
@@ -16,6 +16,8 @@ type Show = {
   external_id?: string | null;
 };
 type CardItem = { id?: string; title?: string; name?: string; date?: string; img?: string; image?: string; url?: string; video_url?: string; [key: string]: any };
+
+const isUuid = (v: unknown) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 export default function Home() {
   const [shows, setShows] = useState<Show[]>([]);
@@ -35,6 +37,9 @@ export default function Home() {
   const [accessToken, setAccessToken] = useState("");
   const [playbackUrl, setPlaybackUrl] = useState("");
   const [playbackMessage, setPlaybackMessage] = useState("");
+  const [userId, setUserId] = useState<string | null>(null);
+  const [hasGrant, setHasGrant] = useState(false);
+  const [theaterError, setTheaterError] = useState("");
 
   async function loadData() {
     setLoading(true);
@@ -50,6 +55,7 @@ export default function Home() {
       const items = (rows || []) as Show[];
       setShows(items);
       if (!selectedShow && items.length) setSelectedShow(items[0]);
+      setTheaterError(theaterResult && !Array.isArray(theaterResult) && theaterResult.error ? String(theaterResult.error) : "");
       setTheaterApi(Array.isArray(theaterResult) ? theaterResult : Array.isArray(theaterResult?.data) ? theaterResult.data : []);
       setReplays(Array.isArray(replayResult) ? replayResult : Array.isArray(replayResult?.data) ? replayResult.data : []);
     } catch (e) {
@@ -64,14 +70,29 @@ export default function Home() {
     let client: ReturnType<typeof supabaseBrowser> | undefined;
     try {
       client = supabaseBrowser();
-      client.auth.getSession().then(({ data }) => setUser(data.session?.user.email ?? null));
+      client.auth.getSession().then(({ data }) => { setUser(data.session?.user.email ?? null); setUserId(data.session?.user.id ?? null); });
       const { data } = client.auth.onAuthStateChange((_event, session) => {
         setUser(session?.user.email ?? null);
+        setUserId(session?.user.id ?? null);
         if (!session) { setUnlocked(false); setPlaybackUrl(""); setAccessToken(""); }
       });
       return () => data.subscription.unsubscribe();
     } catch { return; }
   }, []);
+
+  // User yang sudah pernah redeem tidak perlu memasukkan token lagi.
+  useEffect(() => {
+    setHasGrant(false);
+    if (!userId || !selectedShow || !isUuid(selectedShow.id)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabaseBrowser().from("show_access_grants").select("schedule_id").eq("user_id", userId).eq("schedule_id", selectedShow.id).maybeSingle();
+        if (!cancelled) setHasGrant(Boolean(data));
+      } catch { /* abaikan, form redeem tetap tersedia */ }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, selectedShow?.id]);
 
   const filteredShows = useMemo(() => shows.filter(s => `${s.title} ${s.location || ""}`.toLowerCase().includes(query.toLowerCase())), [shows, query]);
   const scheduleCards: any[] = shows.length ? shows : theaterApi;
@@ -88,39 +109,37 @@ export default function Home() {
   }
   async function logout() {
     await supabaseBrowser().auth.signOut();
-    setUser(null); setUnlocked(false); setPlaybackUrl(""); setAccessToken("");
+    setUser(null); setUserId(null); setHasGrant(false); setUnlocked(false); setPlaybackUrl(""); setAccessToken("");
+  }
+  async function openCurrent() {
+    const { data } = await supabaseBrowser().auth.getSession();
+    if (!data.session) { setPlaybackMessage("Login dahulu untuk menonton."); return; }
+    await openPlayback(data.session.access_token);
   }
   async function openPlayback(token: string) {
     if (!selectedShow) return;
     setAccessToken(token);
+    setPlaybackUrl("");
     setPlaybackMessage("Menghubungkan ke playback…");
-    const response = await fetch(`/api/playback?showId=${encodeURIComponent(selectedShow.id)}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store"
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setUnlocked(false);
-      setPlaybackMessage(data.error || "Playback belum tersedia.");
-      return;
-    }
-    const findUrl = (obj: any): string => {
-      if (!obj || typeof obj !== "object") return "";
-      for (const [key, value] of Object.entries(obj)) {
-        if (typeof value === "string" && /^https?:\/\//i.test(value) && (/(url|hls|m3u8|playback|stream)/i.test(key) || value.includes(".m3u8"))) return value;
-        if (value && typeof value === "object") { const found = findUrl(value); if (found) return found; }
+    try {
+      const response = await fetch(`/api/playback?showId=${encodeURIComponent(selectedShow.id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store"
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        // Token valid tapi show belum live: tetap terbuka, user bisa coba lagi.
+        setUnlocked(data.code === "NOT_LIVE" || data.code === "NO_URL" || data.code === "HOST_REJECTED" || data.code === "UPSTREAM");
+        setPlaybackMessage(data.code === "NOT_LIVE" ? "Token valid. Show belum live — coba lagi saat show dimulai." : (data.error || "Playback belum tersedia."));
+        return;
       }
-      return "";
-    };
-    const url = findUrl(data);
-    if (!url) {
+      setPlaybackUrl(data.url);
       setUnlocked(true);
-      setPlaybackMessage("Token valid. Playback API belum mengembalikan URL video yang dikenali.");
-      return;
+      setPlaybackMessage("Akses show aktif.");
+    } catch {
+      setUnlocked(true);
+      setPlaybackMessage("Gagal menghubungi playback. Coba lagi.");
     }
-    setPlaybackUrl(url);
-    setUnlocked(true);
-    setPlaybackMessage("Akses show aktif.");
   }
 
   return <main className="app-shell">
@@ -160,7 +179,7 @@ export default function Home() {
         <div className="live-grid">
           <div className="player-panel">
             <div className="player-heading"><span className="live-badge"><i/> LIVE ACCESS</span><span className="tiny-muted">TOKEN REQUIRED</span></div>
-            {unlocked && playbackUrl ? <VideoPlayer src={playbackUrl}/> : <div className="locked-player"><div className="lock-symbol"><Ticket size={25}/></div><b>{unlocked ? "Show access unlocked" : "Unlock this show"}</b><p>{playbackMessage || "Masukkan token redeem yang kamu miliki untuk membuka akses menonton."}</p>{!unlocked && selectedShow && <RedeemForm scheduleId={selectedShow.id} onSuccess={openPlayback}/>}</div>}
+            {unlocked && playbackUrl ? <VideoPlayer src={playbackUrl}/> : <div className="locked-player"><div className="lock-symbol"><Ticket size={25}/></div><b>{unlocked ? "Show access unlocked" : "Unlock this show"}</b><p>{playbackMessage || "Masukkan token redeem yang kamu miliki untuk membuka akses menonton."}</p>{unlocked && <button className="primary" onClick={openCurrent}>Coba muat lagi</button>}{!unlocked && selectedShow && hasGrant && <button className="primary" onClick={openCurrent}>Tonton sekarang</button>}{!unlocked && selectedShow && !hasGrant && (isUuid(selectedShow.id) ? <RedeemForm scheduleId={selectedShow.id} onSuccess={openPlayback}/> : <small>Show ini belum tersinkron ke Supabase, jadi belum bisa di-redeem.</small>)}</div>}
             <div className="player-footer"><div><b>{selectedShow?.title || "Pilih show untuk ditonton"}</b><small>{selectedShow ? new Date(selectedShow.starts_at).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}) : "Belum ada jadwal show di database."}</small></div><span className="hd-tag">HLS PLAYER</span></div>
           </div>
           <div className="show-list">
@@ -170,7 +189,7 @@ export default function Home() {
         </div>
       </section>}
 
-      {tab === "schedule" && <section className="catalog-section"><div className="section-heading"><div><span className="section-kicker">THEATER / CALENDAR</span><h2>Jadwal <em>teater</em></h2></div><span className="count-label">JKT48 CONNECT</span></div><div className="poster-grid">{(filteredShows.length ? filteredShows : scheduleCards).map((show:any,i:number)=>{const poster=show.designs?.poster || show.designs?.image || show.img || show.image; const date=show.starts_at ? new Date(show.starts_at).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}) : (show.date || show.datetime || "Jadwal teater"); return <button className="poster-card" key={show.id || show.external_id || i} onClick={()=>{if(show.id){setSelectedShow(show as Show);setTab("live");setUnlocked(false);setPlaybackUrl("");}}}><div className="poster-art">{poster ? <img src={poster} alt=""/> : <div className="poster-fallback"><span>JKT48</span><b>THEATER SHOW</b></div>}</div><div className="poster-copy"><b>{show.title || show.name || show.show_name || "JKT48 Theater Show"}</b><small>{date}</small><span>{show.location || "JKT48 Theater"}</span></div></button>})}</div>{!scheduleCards.length && <div className="empty-state">Jadwal belum tersedia dari API maupun Supabase.</div>}</section>}
+      {tab === "schedule" && <section className="catalog-section"><div className="section-heading"><div><span className="section-kicker">THEATER / CALENDAR</span><h2>Jadwal <em>teater</em></h2></div><span className="count-label">JKT48 CONNECT</span></div><div className="poster-grid">{(filteredShows.length ? filteredShows : scheduleCards).map((show:any,i:number)=>{const poster=show.designs?.poster || show.designs?.image || show.img || show.image; const date=show.starts_at ? new Date(show.starts_at).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"}) : (show.date || show.datetime || "Jadwal teater"); return <button className="poster-card" key={show.id || show.external_id || i} onClick={()=>{if(isUuid(show.id)){setSelectedShow(show as Show);setTab("live");setUnlocked(false);setPlaybackUrl("");setPlaybackMessage("");}}}><div className="poster-art">{poster ? <img src={poster} alt=""/> : <div className="poster-fallback"><span>JKT48</span><b>THEATER SHOW</b></div>}</div><div className="poster-copy"><b>{show.title || show.name || show.show_name || "JKT48 Theater Show"}</b><small>{date}</small><span>{show.location || "JKT48 Theater"}</span></div></button>})}</div>{!scheduleCards.length && <div className="empty-state">{theaterError ? `Jadwal belum bisa dimuat: ${theaterError}` : "Jadwal belum tersedia dari API maupun Supabase."}</div>}</section>}
 
       {tab === "replay" && <section className="catalog-section"><div className="section-heading"><div><span className="section-kicker">ARCHIVE / WATCH AGAIN</span><h2>Replay <em>library</em></h2></div><span className="count-label">{replays.length} REPLAY</span></div><div className="poster-grid">{replays.map((item,i)=><article className="poster-card" key={item.schedule_id || item.id || i}><div className="poster-art">{item.designs?.poster || item.designs?.image ? <img src={item.designs.poster || item.designs.image} alt=""/> : <div className="poster-fallback"><Play size={25}/><b>REPLAY</b></div>}</div><div className="poster-copy"><b>{item.title || item.name || "JKT48 Show Replay"}</b><small>{item.starts_at ? new Date(item.starts_at).toLocaleDateString("id-ID") : (item.date || "")}</small><span>Replay tersedia · akses dengan kode replay</span></div></article>)}</div>{!replays.length && <div className="empty-state">Belum ada data replay dari API.</div>}</section>}
 
