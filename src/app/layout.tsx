@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 export const metadata: Metadata = {
-  title: "OSHISTREAM — Your Idol, Your Stage",
+  title: "BAYZZSTREAM — Your Idol, Your Stage",
   description: "Fan-made JKT48 community streaming hub.",
 };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
