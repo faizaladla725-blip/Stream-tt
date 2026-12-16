@@ -4,3 +4,10 @@
 @media(max-width:1000px){.sidebar{width:205px}.main-area{margin-left:205px}.live-grid{grid-template-columns:1fr}.show-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}.list-title{grid-column:1/-1}.poster-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.sidebar{display:none}.main-area{margin-left:0}.topbar{height:60px;padding:0 5%}.mobile-brand{display:flex;align-items:center;gap:8px;font:700 12px 'Space Grotesk'}.mobile-brand .brand-icon{width:27px;height:27px;font-size:14px}.breadcrumb{display:none}.welcome{padding:34px 5% 25px;min-height:220px}.welcome h1{font-size:49px;letter-spacing:-2.5px}.welcome-art{width:34%;height:150px}.art-star{font-size:57px}.ring-a{width:180px;height:90px}.ring-b{width:150px;height:120px}.search-row{align-items:stretch;flex-direction:column;padding-bottom:20px}.search-field{max-width:none;flex:auto}.quick-filter{justify-content:space-between}.quick-filter>span{margin-right:auto}.catalog-section{padding-top:8px}.poster-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.site-footer{gap:8px}.site-footer span:nth-child(2){flex-basis:100%;order:3}.site-footer b{margin-left:auto}}
 @media(max-width:420px){.welcome h1{font-size:42px}.welcome-art{width:29%}.art-star{font-size:45px}.show-list{display:block}.section-heading h2{font-size:24px}.count-label{font-size:7px}.locked-player{min-height:260px}.redeem-form{flex-direction:column}.redeem-form input,.redeem-form button{width:100%}}
+
+/* Player: resolusi + layar penuh lanskap */
+.video-wrap{position:relative}
+.player-tools{position:absolute;top:10px;right:10px;display:flex;gap:8px;z-index:3}
+.player-tools select,.player-tools button{background:#101018cc;color:#fff;border:1px solid #ffffff2b;border-radius:9px;padding:7px 10px;font-size:12px;backdrop-filter:blur(6px);display:grid;place-items:center}
+.video-wrap:fullscreen{background:#000;display:flex;align-items:center;justify-content:center}
+.video-wrap:fullscreen video{width:100%;height:100%;object-fit:contain}
